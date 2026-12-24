@@ -38,13 +38,43 @@ def message(alert):
             service = service or compose_label(labels, 'service') or meta.get('Name', '').lstrip('/')
         except (OSError, ValueError, TypeError):
             pass
+    container = str(data.get('docker', {}).get('container', {}).get('name') or attrs.get('docker.container.name') or '')
     log = str(data.get('log') or alert.get('full_log') or '').strip()
-    return (
-        f"🚨 Wazuh alert\nLevel: {rule.get('level')}\n"
-        f"Rule: {rule.get('id')} - {str(rule.get('description', ''))[:300]}\n"
-        f"Agent: {agent.get('name')}\nProject: {project or 'unknown'}\n"
-        f"Service: {service or 'unknown'}\nLocation: {location[:300]}\n\nLog:\n{log[:1800]}"
-    )[:3900]
+    details = []
+    sca = data.get('sca') or {}
+    if sca:
+        # SCA alerts carry no log line: show the check itself instead of an empty body.
+        check = sca.get('check') or {}
+        for label, value in [('Check', check.get('title')), ('Result', f"{check.get('previous_result', '?')} -> {check.get('result', '?')}"),
+                             ('Policy', sca.get('policy')), ('Description', check.get('description')),
+                             ('Remediation', check.get('remediation')), ('File', check.get('file')),
+                             ('Command', check.get('command'))]:
+            if value:
+                details.append(f"{label}: {str(value)[:400]}")
+    elif not log:
+        details.append('(no log text; raw data: ' + json.dumps(data, ensure_ascii=False)[:800] + ')')
+    for key in ['srcip', 'dstip', 'srcuser', 'dstuser', 'url', 'id', 'protocol']:
+        if data.get(key):
+            details.append(f"{key}: {str(data[key])[:200]}")
+    groups = ', '.join(rule.get('groups') or [])
+    header = [
+        '🚨 Wazuh alert',
+        f"Level: {rule.get('level')}",
+        f"Rule: {rule.get('id')} - {str(rule.get('description', ''))[:300]}",
+        f"Time: {alert.get('timestamp', 'unknown')}",
+        f"Agent: {agent.get('name')} ({agent.get('ip', 'no ip')})",
+        f"Project: {project or 'unknown'}",
+        f"Service: {service or 'unknown'}",
+    ]
+    if container:
+        header.append(f"Container: {container}")
+    if groups:
+        header.append(f"Groups: {groups[:200]}")
+    if rule.get('firedtimes'):
+        header.append(f"Fired times: {rule['firedtimes']}")
+    header.append(f"Location: {location[:300]}")
+    body = '\n'.join(details + ([f"Log:\n{log[:1800]}"] if log else []))
+    return ('\n'.join(header) + '\n\n' + body)[:3900]
 
 
 def record(alert, status, **extra):
