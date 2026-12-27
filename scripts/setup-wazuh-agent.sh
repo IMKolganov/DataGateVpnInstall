@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Wazuh only: safe for a bare database/dashboard host; does not change SSH, disks or applications.
 set -euo pipefail
-MANAGER="" AGENT_NAME="" VERSION="4.14.5" ROLE="other" PASSWORD_FILE=""
+MANAGER="" AGENT_NAME="" VERSION="4.14.5" ROLE="other" PASSWORD_FILE="" CLIENT_KEY_FILE=""
 DOCKER_SOURCES_SCRIPT="$(dirname "${BASH_SOURCE[0]}")/../templates/wazuh/wazuh-docker-sources.py"
 die() { echo "ERROR: $*" >&2; exit 1; }
 need_value() { [[ -n "${2:-}" && "${2:0:2}" != -- ]] || die "$1 needs a value"; }
@@ -12,6 +12,7 @@ while [[ $# -gt 0 ]]; do
     --version) need_value "$1" "${2:-}"; VERSION="$2"; shift 2 ;;
     --role) need_value "$1" "${2:-}"; ROLE="$2"; shift 2 ;;
     --password-file) need_value "$1" "${2:-}"; PASSWORD_FILE="$2"; shift 2 ;;
+    --client-key-file) need_value "$1" "${2:-}"; CLIENT_KEY_FILE="$2"; shift 2 ;;
     --docker-sources-script) need_value "$1" "${2:-}"; DOCKER_SOURCES_SCRIPT="$2"; shift 2 ;;
     *) die "unknown argument: $1" ;;
   esac
@@ -22,6 +23,10 @@ done
 [[ "$ROLE" =~ ^[a-z][a-z0-9_-]*$ ]] || die "invalid server role"
 [[ "$(id -u)" == 0 ]] || die "run as root"
 [[ -z "$PASSWORD_FILE" || -s "$PASSWORD_FILE" ]] || die "enrollment password file is missing or empty"
+if [[ -n "$CLIENT_KEY_FILE" ]]; then
+  read -r key_id key_name key_ip key_value key_rest < "$CLIENT_KEY_FILE" || [[ -n "${key_value:-}" ]] || die "agent key file is missing or empty"
+  [[ "$key_id" =~ ^[0-9]+$ && "$key_name" == "$AGENT_NAME" && -n "$key_value" && -z "$key_rest" ]] || die "agent key file does not belong to ${AGENT_NAME}"
+fi
 [[ -f "$DOCKER_SOURCES_SCRIPT" ]] || die "Docker source metadata helper is missing"
 command -v apt-get >/dev/null || die "automatic Wazuh installation requires a Debian/Ubuntu host"
 for init_conf in /etc/ossec-init.conf /var/ossec/etc/ossec-init.conf; do
@@ -54,7 +59,8 @@ apt-mark hold wazuh-agent >/dev/null
 
 conf=/var/ossec/etc/ossec.conf
 [[ -f "$conf" ]] || die "Wazuh configuration is missing"
-if [[ -s /var/ossec/etc/client.keys ]]; then
+# A key issued by the manager replaces whatever an earlier manager left behind.
+if [[ -z "$CLIENT_KEY_FILE" && -s /var/ossec/etc/client.keys ]]; then
   registered="$(awk 'NR==1 {print $2}' /var/ossec/etc/client.keys)"
   [[ "$registered" == "$AGENT_NAME" ]] || die "agent is registered as ${registered}; reconcile its identity before renaming to ${AGENT_NAME}"
 fi
@@ -68,9 +74,9 @@ if command -v docker >/dev/null; then
 fi
 backup="$(mktemp /var/ossec/etc/ossec.conf.dgsc-backup.XXXXXX)"
 cp -p "$conf" "$backup"
-python3 - "$MANAGER" "$AGENT_NAME" "$ROLE" "$docker_root" <<'PY'
+python3 - "$MANAGER" "$AGENT_NAME" "$ROLE" "$docker_root" "${CLIENT_KEY_FILE:+no}" <<'PY'
 import os, pathlib, sys, tempfile, xml.etree.ElementTree as ET
-manager, name, role, docker_root = sys.argv[1:]
+manager, name, role, docker_root, enroll = sys.argv[1:]
 path = pathlib.Path('/var/ossec/etc/ossec.conf')
 text = path.read_text()
 root = ET.fromstring('<root>' + text + '</root>')
@@ -91,7 +97,7 @@ value(server, 'port', '1514')
 value(server, 'protocol', 'tcp')
 enrollment = client.find('enrollment')
 if enrollment is None: enrollment = ET.SubElement(client, 'enrollment')
-value(enrollment, 'enabled', 'yes')
+value(enrollment, 'enabled', enroll or 'yes')
 value(enrollment, 'manager_address', manager)
 value(enrollment, 'agent_name', name)
 value(enrollment, 'port', '1515')
@@ -127,6 +133,9 @@ PY
 if ! /var/ossec/bin/wazuh-agentd -t || ! /var/ossec/bin/wazuh-logcollector -t; then
   cp -p "$backup" "$conf"
   die "Wazuh rejected its configuration; previous configuration restored"
+fi
+if [[ -n "$CLIENT_KEY_FILE" ]]; then
+  install -o root -g wazuh -m 0640 "$CLIENT_KEY_FILE" /var/ossec/etc/client.keys
 fi
 install -d -m 0755 /usr/local/lib/datagate
 install -m 0755 "$DOCKER_SOURCES_SCRIPT" /usr/local/lib/datagate/wazuh-docker-sources.py.new

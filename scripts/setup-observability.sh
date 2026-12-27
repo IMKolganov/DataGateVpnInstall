@@ -25,6 +25,7 @@ TOTP_SECRET_FILE=""
 TOTP_OUT=""
 WAZUH_MANAGER=""
 WAZUH_PASSWORD_FILE=""
+WAZUH_CLIENT_KEY_FILE=""
 AGENT_NAME=""
 SERVER_ROLE="vpn"
 WAZUH_VERSION="4.14.5"
@@ -57,6 +58,7 @@ while [[ $# -gt 0 ]]; do
     --totp-out) need_value "$1" "${2:-}"; TOTP_OUT="$2"; shift 2 ;;
     --wazuh-manager) need_value "$1" "${2:-}"; WAZUH_MANAGER="$2"; shift 2 ;;
     --wazuh-password-file) need_value "$1" "${2:-}"; WAZUH_PASSWORD_FILE="$2"; shift 2 ;;
+    --wazuh-client-key-file) need_value "$1" "${2:-}"; WAZUH_CLIENT_KEY_FILE="$2"; shift 2 ;;
     --agent-name) need_value "$1" "${2:-}"; AGENT_NAME="$2"; shift 2 ;;
     --server-role) need_value "$1" "${2:-}"; SERVER_ROLE="$2"; shift 2 ;;
     --wazuh-version) need_value "$1" "${2:-}"; WAZUH_VERSION="$2"; shift 2 ;;
@@ -137,6 +139,7 @@ install_wazuh_agent() {
   [[ -f "$SCRIPT_DIR/setup-wazuh-agent.sh" ]] || die "missing setup-wazuh-agent.sh"
   local args=(--manager "$WAZUH_MANAGER" --agent-name "$AGENT_NAME" --version "$WAZUH_VERSION" --role "$SERVER_ROLE")
   [[ -z "$WAZUH_PASSWORD_FILE" ]] || args+=(--password-file "$WAZUH_PASSWORD_FILE")
+  [[ -z "$WAZUH_CLIENT_KEY_FILE" ]] || args+=(--client-key-file "$WAZUH_CLIENT_KEY_FILE")
   bash "$SCRIPT_DIR/setup-wazuh-agent.sh" "${args[@]}"
 }
 
