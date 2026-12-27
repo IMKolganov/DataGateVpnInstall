@@ -174,4 +174,8 @@ for ((attempt=0; attempt<45; attempt++)); do
   fi
   sleep 2
 done
-die "Wazuh agent did not connect to ${MANAGER} within 90 seconds; check enrollment, ports 1514/1515 and /var/ossec/logs/ossec.log"
+systemctl is-active --quiet wazuh-agent || die "wazuh-agent service is not running; check /var/ossec/logs/ossec.log"
+# An unreachable manager must not fail the host: the agent stays installed and keeps retrying.
+systemctl enable --now datagate-wazuh-docker-sources.timer
+echo "WARNING: Wazuh agent did not connect to ${MANAGER} within 90 seconds; installation continues. Check enrollment, ports 1514/1515 and /var/ossec/logs/ossec.log, then use Connect on the Monitoring page."
+exit 3

@@ -140,7 +140,10 @@ install_wazuh_agent() {
   local args=(--manager "$WAZUH_MANAGER" --agent-name "$AGENT_NAME" --version "$WAZUH_VERSION" --role "$SERVER_ROLE")
   [[ -z "$WAZUH_PASSWORD_FILE" ]] || args+=(--password-file "$WAZUH_PASSWORD_FILE")
   [[ -z "$WAZUH_CLIENT_KEY_FILE" ]] || args+=(--client-key-file "$WAZUH_CLIENT_KEY_FILE")
-  bash "$SCRIPT_DIR/setup-wazuh-agent.sh" "${args[@]}"
+  local status=0
+  bash "$SCRIPT_DIR/setup-wazuh-agent.sh" "${args[@]}" || status=$?
+  # 3 = installed but not connected: already warned, SSH 2FA and console hardening still run.
+  [[ "$status" == 0 || "$status" == 3 ]] || exit "$status"
 }
 
 write_sudoers() {
